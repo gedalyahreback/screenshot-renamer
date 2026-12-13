@@ -164,7 +164,7 @@ class Controller(A.NSObject):
     def buildEditor(self):
         cfg = prefs.load_settings()
         win = A.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-            ((0, 0), (510, 385)), A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable,
+            ((0, 0), (510, 450)), A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable,
             A.NSBackingStoreBuffered, False)
         win.setReleasedWhenClosed_(False)
         win.setTitle_("Screenshot Renamer Settings")
@@ -196,10 +196,18 @@ class Controller(A.NSObject):
             control.setState_(int(enabled))
             return control
 
+        self.capture = prefs.capture_location()
+        self.folderHint = add(A.NSTextField.labelWithString_(""), 22, 414, 465, 22)
+        location = str(self.capture) if self.capture else "Check ⇧⌘5 → Options → Save to (usually Desktop)"
+        detail = add(A.NSTextField.labelWithString_(location), 22, 383, 350, 24)
+        detail.setToolTip_(location)
+        use = button("Use Folder", "useCapture:", 388, 379)
+        use.setEnabled_(bool(self.capture and self.capture.is_dir()))
         label("Watch folder", 340)
         self.path = add(A.NSTextField.textFieldWithString_(cfg["watch_dir"]), 145, 338, 240)
         self.path.setEditable_(False)
         self.path.setToolTip_(cfg["watch_dir"])
+        self.updateHint()
         button("Choose…", "chooseFolder:", 388, 335)
         label("Dialog mode", 300)
         self.mode = choice(["Wait for input", "Auto-accept"], int(cfg["dialog_mode"] == "auto"), 298)
@@ -223,6 +231,23 @@ class Controller(A.NSObject):
     def toggleGIF_(self, sender):
         self.delete.setEnabled_(bool(self.gif.state()))
 
+    @objc.python_method
+    def updateHint(self):
+        if not self.capture:
+            message = "macOS save folder unknown"
+        elif self.capture == Path(str(self.path.stringValue())):
+            message = "macOS save folder matches the watch folder"
+        else:
+            message = "macOS saves captures elsewhere. Choose Use Folder and Save."
+        self.folderHint.setStringValue_(message)
+
+    @objc.IBAction
+    def useCapture_(self, sender):
+        if self.capture and self.capture.is_dir():
+            self.path.setStringValue_(str(self.capture))
+            self.path.setToolTip_(str(self.capture))
+            self.updateHint()
+
     @objc.IBAction
     def chooseFolder_(self, sender):
         panel = A.NSOpenPanel.openPanel()
@@ -233,6 +258,7 @@ class Controller(A.NSObject):
             path = panel.URL().path()
             self.path.setStringValue_(path)
             self.path.setToolTip_(path)
+            self.updateHint()
 
     @objc.IBAction
     def cancelPrefs_(self, sender):

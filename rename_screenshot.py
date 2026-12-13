@@ -159,6 +159,8 @@ def prompt_for_name(
     )
 
     if proc.returncode != 0:
+        if "-128" not in proc.stderr:
+            log.error("Rename dialog failed: %s", proc.stderr.strip()[:350])
         return None
 
     result = proc.stdout.strip()
@@ -199,7 +201,7 @@ def rename_screenshot(
     chosen_stem = prompt_for_name(prefill, mode=dialog_mode, timeout=dialog_timeout)
 
     if chosen_stem is None:
-        log.info("User cancelled rename for %s -- leaving as-is", src.name)
+        log.info("No name returned for %s -- leaving as-is", src.name)
         return
 
     now = datetime.now()

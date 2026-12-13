@@ -23,7 +23,7 @@ class Safety(unittest.TestCase):
 
     def video(self):
         subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i",
-                        "color=blue:size=160x120:duration=1", str(self.src)], check=True)
+                        "color=blue:size=160x120:duration=1", "-c:v", "mpeg4", str(self.src)], check=True)
 
     def test_collision(self):
         self.video()
@@ -56,3 +56,21 @@ class Safety(unittest.TestCase):
             app.rename_screenshot(src, append_timestamp=False)
         self.assertEqual(src.with_name("demo_2.png").read_bytes(), b"new")
         self.assertEqual(app.slugify("שלום עולם"), "שלום-עולם")
+
+    def test_recording_prompt_then_conversion(self):
+        self.video()
+        recording = self.src.with_name("Screen Recording 2026-12-13 at 16.18.00.mov")
+        self.src.rename(recording)
+        with patch.object(app, "prompt_for_name", return_value="screen-test") as prompt:
+            app.rename_screenshot(recording, do_gif_convert=True, append_timestamp=False)
+            prompt.assert_called_once()
+        self.assertTrue((recording.parent / "screen-test.mov").exists())
+        self.assertTrue((recording.parent / "screen-test.gif").read_bytes().startswith(b"GIF"))
+
+    def test_no_conversion_when_prompt_fails(self):
+        recording = self.src.with_name("Screen Recording 2026-12-13.mov")
+        recording.write_bytes(b"original")
+        with patch.object(app, "prompt_for_name", return_value=None), patch.object(app, "convert_to_gif") as convert:
+            app.rename_screenshot(recording, do_gif_convert=True, delete_original=True)
+            convert.assert_not_called()
+            self.assertEqual(recording.read_bytes(), b"original")

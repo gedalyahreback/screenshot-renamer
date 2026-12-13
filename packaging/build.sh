@@ -31,6 +31,14 @@ cp LICENSE "$work/Notices/Screenshot-Renamer.txt"
 python3 -m venv "$work/env"
 source "$work/env/bin/activate"
 python -m pip install 'pyinstaller>=6.14,<7' 'watchdog>=6,<7' 'pyobjc-framework-Cocoa>=11,<13'
+PATH="$work/ff:$PATH" python - "$work/ff/ffmpeg" <<'PY'
+import sys, unittest
+from unittest.mock import patch
+import rename_screenshot
+tests=unittest.defaultTestLoader.loadTestsFromNames(["test_settings", "test_safety"])
+with patch.object(rename_screenshot.shutil, "which", return_value=sys.argv[1]):
+    sys.exit(not unittest.TextTestRunner(verbosity=2).run(tests).wasSuccessful())
+PY
 python -m pip freeze > "$work/Notices/versions.txt"
 python - "$work/Notices" <<'PY'
 from pathlib import Path

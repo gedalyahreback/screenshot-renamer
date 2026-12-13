@@ -6,6 +6,7 @@ settings_app.py — Preferences and login item storage for screenshot-renamer.
 import json
 import tempfile
 import plistlib
+import subprocess
 import sys
 from pathlib import Path
 
@@ -96,3 +97,15 @@ def set_login(enabled):
     with tempfile.NamedTemporaryFile(dir=PLIST_PATH.parent, delete=False) as tmp:
         plistlib.dump(data, tmp)
     Path(tmp.name).replace(PLIST_PATH)
+
+def capture_location():
+    """Read the macOS capture folder preference without changing it."""
+    try:
+        result = subprocess.run(["/usr/bin/defaults", "read", "com.apple.screencapture", "location"],
+                                capture_output=True, text=True, timeout=2)
+        if not result.returncode and result.stdout.strip():
+            path = Path(result.stdout.strip()).expanduser()
+            return path if path.is_absolute() else None
+    except (OSError, subprocess.TimeoutExpired, RuntimeError):
+        pass
+    return None

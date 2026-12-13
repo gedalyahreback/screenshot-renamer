@@ -36,3 +36,19 @@ class Settings(unittest.TestCase):
         with patch.object(ui, "INSTALLED", True):
             ui.set_login(False)
             self.assertFalse(ui.PLIST_PATH.exists())
+
+    def test_capture_location_never_changes_settings(self):
+        with patch.object(ui.subprocess, "run") as read:
+            read.return_value.returncode = 0
+            read.return_value.stdout = "~/ScreenshotRenamerTest\n"
+            self.assertEqual(ui.capture_location(), Path.home() / "ScreenshotRenamerTest")
+            read.return_value.returncode = 1
+            self.assertIsNone(ui.capture_location())
+            self.assertFalse(ui.SETTINGS_FILE.exists())
+
+    def test_login_points_to_installed_bundle(self):
+        app = Path("/Applications/Screenshot Renamer.app")
+        with patch.object(ui, "INSTALLED", True), patch.object(ui, "app_path", return_value=app):
+            ui.set_login(True)
+            self.assertEqual(ui.plistlib.loads(ui.PLIST_PATH.read_bytes())["ProgramArguments"],
+                             ["/usr/bin/open", "-g", str(app)])
