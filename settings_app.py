@@ -6,6 +6,7 @@ settings_app.py — Tkinter settings window for screenshot-renamer.
 import json
 import tempfile
 import shutil
+import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -328,9 +329,24 @@ class SettingsApp:
 # ---------------------------------------------------------------------------
 # Entry point
 # ---------------------------------------------------------------------------
-if __name__ == "__main__":
-    root = tk.Tk()
-    app = SettingsApp(root)
+def present_settings(root):
+    """Let Tk initialize its own NSApplication before changing its Dock policy."""
+    if sys.platform == "darwin":
+        import AppKit
+        helper = AppKit.NSApplication.sharedApplication()
+        if not helper.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory):
+            print("Settings helper could not hide its Dock icon", file=sys.stderr)
+        helper.activateIgnoringOtherApps_(True)
     root.lift()
     root.after(150, root.focus_force)
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    if sys.platform == "darwin":
+        import AppKit
+        AppKit.NSApplication.sharedApplication().setActivationPolicy_(
+            AppKit.NSApplicationActivationPolicyAccessory)
+    app = SettingsApp(root)
+    root.after_idle(present_settings, root)
     root.mainloop()
