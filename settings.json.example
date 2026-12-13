@@ -5,5 +5,5 @@
   "convert_to_gif": false,
   "delete_original": false,
   "append_timestamp": true,
-  "presence": "dock"
+  "presence": "both"
 }

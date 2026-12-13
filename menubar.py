@@ -1,129 +1,136 @@
-#!/usr/bin/env python3
-"""
-menubar.py — rumps menu bar / Dock app for screenshot-renamer.
-
-Presence modes (controlled via settings.json):
-  "menubar" — menu bar icon only, no Dock icon (LSUIElement behaviour)
-  "dock"    — Dock icon only, no menu bar icon
-  "both"    — Dock icon + menu bar icon
-"""
-
-import json
+"""Screenshot Renamer's Cocoa application and live folder watcher."""
+import fcntl
 import subprocess
+import sys
 from pathlib import Path
 
-import AppKit
-import rumps
+import AppKit as A
+import objc
+from watchdog.observers.fsevents import FSEventsObserver
+import rename_screenshot as watcher
 
-SETTINGS_FILE = Path(__file__).parent / "settings.json"
-ASSETS_DIR = Path(__file__).parent / "assets"
-
-
-def load_presence() -> str:
-    """Read the 'presence' value from settings.json. Defaults to 'dock'."""
-    try:
-        with open(SETTINGS_FILE) as f:
-            data = json.load(f)
-        value = str(data.get("presence", "dock"))
-        if value not in ("dock", "menubar", "both"):
-            return "dock"
-        return value
-    except (FileNotFoundError, json.JSONDecodeError):
-        return "dock"
+ROOT = Path(__file__).resolve().parent
 
 
-def _open_settings() -> None:
-    """Launch settings_app.py as a subprocess using the venv Python."""
-    venv_python = Path(__file__).parent / ".venv" / "bin" / "python3.12"
-    # Fall back to any python3 in the venv if the versioned binary is absent
-    if not venv_python.exists():
-        venv_python = Path(__file__).parent / ".venv" / "bin" / "python3"
-    script = Path(__file__).parent / "settings_app.py"
-    subprocess.Popen(
-        [str(venv_python), str(script)],
-        stdout=open("/tmp/settings_app.log", "w"),
-        stderr=subprocess.STDOUT,
-    )
+class Controller(A.NSObject):
+    def applicationDidFinishLaunching_(self, notification):
+        self.editor = None
+        self.observer = None
+        self.current = None
+        self.status = None
+        self.presence = None
+        self.logo = A.NSImage.alloc().initWithContentsOfFile_(str(ROOT / "assets/logo.png"))
+        if self.logo:
+            A.NSApplication.sharedApplication().setApplicationIconImage_(self.logo)
+        main = A.NSMenu.alloc().init()
+        top = main.addItemWithTitle_action_keyEquivalent_("Screenshot Renamer", None, "")
+        top.setSubmenu_(self.menu())
+        A.NSApplication.sharedApplication().setMainMenu_(main)
+        self.refresh_(None)
+        self.timer = A.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
+            1.0, self, "refresh:", None, True)
+        if "--settings" in sys.argv or not self.observer:
+            self.settings_(None)
 
+    @objc.python_method
+    def menu(self):
+        menu = A.NSMenu.alloc().initWithTitle_("Screenshot Renamer")
+        for title, action, key in [
+            ("Settings…", "settings:", ","),
+            ("Show Watch Folder", "folder:", "f"),
+            ("Quit Screenshot Renamer", "terminate:", "q"),
+        ]:
+            item = menu.addItemWithTitle_action_keyEquivalent_(title, action, key)
+            item.setTarget_(A.NSApplication.sharedApplication() if action == "terminate:" else self)
+        return menu
 
-# ---------------------------------------------------------------------------
-# Dock click handler — injected into rumps' existing delegate at runtime
-# ---------------------------------------------------------------------------
+    @objc.python_method
+    def display(self, mode):
+        if mode == self.presence:
+            return
+        bar = A.NSStatusBar.systemStatusBar()
+        if self.status is not None:
+            bar.removeStatusItem_(self.status)
+            self.status = None
+        if mode != "dock":
+            self.status = bar.statusItemWithLength_(A.NSSquareStatusItemLength)
+            button = self.status.button()
+            if self.logo:
+                icon = self.logo.copy()
+                icon.setSize_((18, 18))
+                button.setImage_(icon)
+            else:
+                button.setTitle_("SR")
+            button.setToolTip_("Screenshot Renamer")
+            self.status.setMenu_(self.menu())
+        policy = (A.NSApplicationActivationPolicyAccessory if mode == "menubar"
+                  else A.NSApplicationActivationPolicyRegular)
+        A.NSApplication.sharedApplication().setActivationPolicy_(policy)
+        self.presence = mode
 
-def _inject_dock_handler() -> None:
-    """
-    Add applicationShouldHandleReopen_hasVisibleWindows_ to rumps' internal
-    NSApp delegate class so that clicking the Dock icon opens Settings.
-    We inject rather than replace the delegate to avoid breaking rumps internals.
-    """
-    from rumps import rumps as _rumps_module
+    @objc.IBAction
+    def refresh_(self, timer):
+        config = watcher.load_settings()
+        self.display(config.pop("presence", "both"))
+        if config == self.current:
+            return
+        directory = config["watch_dir"]
+        if not directory.is_dir():
+            return
+        handler = watcher.ScreenshotHandler(**{k: v for k, v in config.items() if k != "watch_dir"})
+        new = FSEventsObserver()
+        try:
+            new.schedule(handler, str(directory), recursive=False)
+            new.start()
+        except OSError:
+            new.stop()
+            watcher.log.exception("Cannot watch %s", directory)
+            return
+        old, self.observer = self.observer, new
+        self.current = config
+        if old:
+            old.stop()
+            old.join()
+        watcher.log.info("Watching %s", directory)
 
-    def applicationShouldHandleReopen_hasVisibleWindows_(self, app, has_visible):  # noqa: N802
-        _open_settings()
-        return False
+    @objc.IBAction
+    def settings_(self, sender):
+        if self.editor is None or self.editor.poll() is not None:
+            self.editor = subprocess.Popen([sys.executable, str(ROOT / "settings_app.py")])
+        else:
+            app = A.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.editor.pid)
+            if app:
+                app.activateWithOptions_(A.NSApplicationActivateIgnoringOtherApps)
 
-    # rumps' internal delegate class is named NSApp
-    _rumps_module.NSApp.applicationShouldHandleReopen_hasVisibleWindows_ = (
-        applicationShouldHandleReopen_hasVisibleWindows_
-    )
+    @objc.IBAction
+    def folder_(self, sender):
+        if self.current:
+            A.NSWorkspace.sharedWorkspace().openFile_(str(self.current["watch_dir"]))
+        else:
+            self.settings_(None)
 
+    def applicationDockMenu_(self, app):
+        return self.menu()
 
-# ---------------------------------------------------------------------------
-# Menu bar app
-# ---------------------------------------------------------------------------
+    def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
+        self.settings_(None)
+        return True
 
-class ScreenshotRenamerApp(rumps.App):
-    def __init__(self, presence: str) -> None:
-        self._presence = presence
+    def applicationWillTerminate_(self, notification):
+        self.timer.invalidate()
+        if self.observer:
+            self.observer.stop()
+            self.observer.join()
 
-        title_item = rumps.MenuItem("Screenshot Renamer")
-        title_item.set_callback(None)
-
-        icon_path = str(ASSETS_DIR / "logo.png")
-
-        super().__init__(
-            "Screenshot Renamer",
-            icon=icon_path,
-            template=False,
-            menu=[
-                title_item,
-                None,
-                "Open Settings",
-            ],
-            quit_button="Quit",
-        )
-
-        # Apply activation policy and optionally hide the menu bar icon
-        self._apply_presence(presence)
-
-    def _apply_presence(self, presence: str) -> None:
-        ns_app = AppKit.NSApplication.sharedApplication()
-
-        if presence == "menubar":
-            # Accessory: menu bar only, no Dock icon — current default behaviour
-            ns_app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyAccessory)
-
-        elif presence == "dock":
-            # Regular: Dock icon only — hide the rumps menu bar icon
-            ns_app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
-            self.icon = None
-            self.title = None
-            _inject_dock_handler()
-
-        elif presence == "both":
-            # Regular: Dock icon + keep the menu bar icon
-            ns_app.setActivationPolicy_(AppKit.NSApplicationActivationPolicyRegular)
-            _inject_dock_handler()
-
-    @rumps.clicked("Open Settings")
-    def open_settings(self, _):
-        _open_settings()
-
-
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 if __name__ == "__main__":
-    presence = load_presence()
-    ScreenshotRenamerApp(presence).run()
+    lock = (ROOT / ".app.lock").open("a+")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(0)
+    A.NSProcessInfo.processInfo().setProcessName_("Screenshot Renamer")
+    app = A.NSApplication.sharedApplication()
+    delegate = Controller.alloc().init()
+    app.setDelegate_(delegate)
+    app.run()

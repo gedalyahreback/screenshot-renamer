@@ -4,14 +4,17 @@ Name new screenshots and screen recordings in a Finder dialog. The watcher works
 
 ## Install or update on macOS
 
-Download the latest main branch, extract it, open Terminal in that folder and run `bash install.sh`. Requires Python 3 and a watch folder that already exists (by default `~/Screenshots`). The installer registers a login agent and preserves existing settings. Use a local filesystem supporting hard links.
+Quit any running copy first. From the project folder run `bash install.sh`. Requires Python 3 with Tk and a local folder supporting hard links. For Homebrew Python 3.13, install missing Tk with `brew install python-tk@3.13`.
 
-**Upgrading from an older version?** Keep GIF conversion off until you update. Check `~/.screenshot-renamer/settings.json` before restarting. Older settings may still have `delete_original` set to true. Set it to false to keep recordings.
+The installer opens **~/Applications/Screenshot Renamer.app** and Settings. You can close Terminal. Click the SR menu bar icon or the Dock icon for Settings. Quit from the SR menu. Start at Login opens the app at the next login and can be disabled in Settings.
+
+On first GUI installation both icons are enabled. An existing `~/.screenshot-renamer/settings.json` takes priority over the project’s settings.json, then the example. Check the watch folder and deletion option before recording. Select the same folder in macOS Screenshot → Options → Save to.
 
 ## Settings
 
-Restart the watcher after editing settings. See [the template](settings.json.example).
+Save applies changes to the running GUI. The standalone `python3 rename_screenshot.py` watcher requires a restart and should never run alongside the GUI.
 
+- `presence` selects Dock, menu bar, or both.
 - `watch_dir` selects the folder.
 - `dialog_mode` can be `block` (wait for input) or `auto` (accept the default after `dialog_timeout` seconds). Cancel leaves the file alone.
 - `append_timestamp` adds the date and time to your chosen name.
@@ -19,9 +22,3 @@ Restart the watcher after editing settings. See [the template](settings.json.exa
 - `delete_original` permanently removes the renamed video after successful GIF conversion and decoding. Leave this off to retain full quality and audio.
 
 Run `python3 -m unittest test_safety` with watchdog and FFmpeg installed to check file handling.
-
-## Stop the watcher
-
-```bash
-launchctl unload ~/Library/LaunchAgents/com.user.screenshot-renamer.plist
-```

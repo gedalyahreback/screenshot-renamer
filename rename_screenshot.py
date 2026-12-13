@@ -71,6 +71,7 @@ def load_settings() -> dict:
         with open(SETTINGS_FILE, "r") as f:
             data = json.load(f)
         return {
+            "presence": data.get("presence", "both"),
             "dialog_mode": str(data.get("dialog_mode", defaults["dialog_mode"])),
             "dialog_timeout": int(data.get("dialog_timeout", defaults["dialog_timeout"])),
             "watch_dir": Path(data.get("watch_dir", str(defaults["watch_dir"]))).expanduser(),

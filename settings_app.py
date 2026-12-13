@@ -4,7 +4,8 @@ settings_app.py — Tkinter settings window for screenshot-renamer.
 """
 
 import json
-import subprocess
+import tempfile
+import shutil
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -14,10 +15,8 @@ from tkinter import filedialog, messagebox
 # ---------------------------------------------------------------------------
 SETTINGS_FILE = Path(__file__).parent / "settings.json"
 PLIST_PATH = Path.home() / "Library" / "LaunchAgents" / "com.user.screenshot-renamer.plist"
-MENUBAR_PLIST_PATH = (
-    Path.home() / "Library" / "LaunchAgents" / "com.user.screenshot-renamer-menubar.plist"
-)
-
+ROOT = Path(__file__).resolve().parent
+INSTALLED = ROOT == (Path.home() / ".screenshot-renamer").resolve()
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -29,7 +28,7 @@ def load_settings() -> dict:
         "watch_dir": str(Path.home() / "Screenshots"),
         "convert_to_gif": False,
         "delete_original": False,
-        "presence": "dock",
+        "presence": "both",
         "append_timestamp": True,
     }
     try:
@@ -37,7 +36,7 @@ def load_settings() -> dict:
             data = json.load(f)
         presence = str(data.get("presence", defaults["presence"]))
         if presence not in ("dock", "menubar", "both"):
-            presence = "dock"
+            presence = "both"
         return {
             "dialog_mode": str(data.get("dialog_mode", defaults["dialog_mode"])),
             "dialog_timeout": int(data.get("dialog_timeout", defaults["dialog_timeout"])),
@@ -57,7 +56,7 @@ def save_settings(
     watch_dir: str,
     convert_to_gif: bool = False,
     delete_original: bool = False,
-    presence: str = "dock",
+    presence: str = "both",
     append_timestamp: bool = True,
 ) -> None:
     data = {
@@ -69,68 +68,20 @@ def save_settings(
         "presence": presence,
         "append_timestamp": append_timestamp,
     }
-    with open(SETTINGS_FILE, "w") as f:
-        json.dump(data, f, indent=2)
+    with tempfile.NamedTemporaryFile("w", dir=SETTINGS_FILE.parent, delete=False) as tmp:
+        json.dump(data, tmp, indent=2)
+    Path(tmp.name).replace(SETTINGS_FILE)
 
 
-def check_login_item() -> bool:
-    """Return True if the watcher LaunchAgent is currently loaded."""
-    try:
-        result = subprocess.run(
-            ["launchctl", "list"],
-            capture_output=True,
-            text=True,
-        )
-        for line in result.stdout.splitlines():
-            if "com.user.screenshot-renamer" in line and "menubar" not in line:
-                return True
-        return False
-    except Exception:
-        return False
+def set_login(enabled):
+    if not INSTALLED or enabled == PLIST_PATH.exists():
+        return
+    if enabled:
+        PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / PLIST_PATH.name, PLIST_PATH)
+    else:
+        PLIST_PATH.unlink()
 
-
-def reload_watcher() -> None:
-    """Unload then load the watcher LaunchAgent to pick up new settings."""
-    plist = str(PLIST_PATH)
-    subprocess.run(["launchctl", "unload", plist], capture_output=True)
-    subprocess.run(["launchctl", "load", plist], capture_output=True)
-
-
-def _restart_menubar() -> None:
-    """Kill the running menubar.py process and relaunch it so presence changes take effect."""
-    import signal
-    import os
-
-    # Find and kill any running menubar.py process
-    try:
-        result = subprocess.run(
-            ["pgrep", "-f", "menubar.py"],
-            capture_output=True,
-            text=True,
-        )
-        for pid_str in result.stdout.strip().splitlines():
-            try:
-                os.kill(int(pid_str), signal.SIGTERM)
-            except (ProcessLookupError, ValueError):
-                pass
-    except Exception:
-        pass
-
-    # Relaunch menubar.py using the venv Python
-    venv_python = Path(__file__).parent / ".venv" / "bin" / "python3.12"
-    if not venv_python.exists():
-        venv_python = Path(__file__).parent / ".venv" / "bin" / "python3"
-    script = Path(__file__).parent / "menubar.py"
-    subprocess.Popen(
-        [str(venv_python), str(script)],
-        stdout=open("/tmp/menubar.log", "w"),
-        stderr=subprocess.STDOUT,
-    )
-
-
-# ---------------------------------------------------------------------------
-# Main window
-# ---------------------------------------------------------------------------
 
 class SettingsApp:
     def __init__(self, root: tk.Tk) -> None:
@@ -146,7 +97,7 @@ class SettingsApp:
         self.dialog_mode_var = tk.StringVar(value=settings["dialog_mode"])
         self.timeout_var = tk.IntVar(value=settings["dialog_timeout"])
         self.watch_dir_var = tk.StringVar(value=settings["watch_dir"])
-        self.login_item_var = tk.BooleanVar(value=check_login_item())
+        self.login_item_var = tk.BooleanVar(value=INSTALLED and PLIST_PATH.exists())
         self.convert_gif_var = tk.BooleanVar(value=settings["convert_to_gif"])
         self.delete_original_var = tk.BooleanVar(value=settings["delete_original"])
         self.append_timestamp_var = tk.BooleanVar(value=settings["append_timestamp"])
@@ -217,7 +168,7 @@ class SettingsApp:
             login_frame,
             text="Start at Login",
             variable=self.login_item_var,
-            command=self._toggle_login_item,
+            state="normal" if INSTALLED else "disabled",
         )
         self.login_cb.pack(side="left")
 
@@ -332,16 +283,11 @@ class SettingsApp:
         if chosen:
             self.watch_dir_var.set(chosen)
 
-    def _toggle_login_item(self) -> None:
-        plist = str(PLIST_PATH)
-        if self.login_item_var.get():
-            subprocess.run(["launchctl", "load", plist], capture_output=True)
-        else:
-            subprocess.run(["launchctl", "unload", plist], capture_output=True)
-
     def _save(self) -> None:
         try:
             timeout_val = int(self.timeout_spinbox.get())
+            if not 1 <= timeout_val <= 120:
+                raise ValueError
         except ValueError:
             messagebox.showerror(
                 "Invalid Input",
@@ -349,17 +295,30 @@ class SettingsApp:
             )
             return
 
-        save_settings(
-            dialog_mode=self.dialog_mode_var.get(),
-            dialog_timeout=timeout_val,
-            watch_dir=self.watch_dir_var.get(),
-            convert_to_gif=self.convert_gif_var.get(),
-            delete_original=self.delete_original_var.get(),
-            presence=self.presence_var.get(),
-            append_timestamp=self.append_timestamp_var.get(),
-        )
-        reload_watcher()
-        _restart_menubar()
+        if not Path(self.watch_dir_var.get()).is_dir():
+            messagebox.showerror("Watch Folder", "Choose an existing folder.")
+            return
+        delete = self.convert_gif_var.get() and self.delete_original_var.get()
+        if delete and not messagebox.askyesno(
+            "Delete original recordings?",
+            "After successful conversion, the full-quality video and its audio "
+            "will be permanently deleted. Continue?", default="no"
+        ):
+            return
+        try:
+            save_settings(
+                dialog_mode=self.dialog_mode_var.get(),
+                dialog_timeout=timeout_val,
+                watch_dir=self.watch_dir_var.get(),
+                convert_to_gif=self.convert_gif_var.get(),
+                delete_original=delete,
+                presence=self.presence_var.get(),
+                append_timestamp=self.append_timestamp_var.get(),
+            )
+            set_login(self.login_item_var.get())
+        except OSError as exc:
+            messagebox.showerror("Settings error", str(exc))
+            return
         self.root.destroy()
 
     def _cancel(self) -> None:
@@ -372,4 +331,6 @@ class SettingsApp:
 if __name__ == "__main__":
     root = tk.Tk()
     app = SettingsApp(root)
+    root.lift()
+    root.after(150, root.focus_force)
     root.mainloop()
