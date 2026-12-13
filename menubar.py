@@ -48,30 +48,43 @@ class Controller(A.NSObject):
     def display(self, mode):
         if mode == self.presence:
             return
+        policy = (A.NSApplicationActivationPolicyAccessory if mode == "menubar"
+                  else A.NSApplicationActivationPolicyRegular)
+        A.NSApplication.sharedApplication().setActivationPolicy_(policy)
+        watcher.log.info("Display mode: %s", mode)
         bar = A.NSStatusBar.systemStatusBar()
         if self.status is not None:
             bar.removeStatusItem_(self.status)
             self.status = None
         if mode != "dock":
-            self.status = bar.statusItemWithLength_(A.NSSquareStatusItemLength)
+            self.status = bar.statusItemWithLength_(A.NSVariableStatusItemLength)
             button = self.status.button()
+            button.setTitle_("SR")
             if self.logo:
-                icon = self.logo.copy()
-                icon.setSize_((18, 18))
-                button.setImage_(icon)
-            else:
-                button.setTitle_("SR")
+                try:
+                    icon = self.logo.copy()
+                    icon.setSize_((18, 18))
+                    button.setImageScaling_(A.NSImageScaleProportionallyUpOrDown)
+                    button.setImage_(icon)
+                    button.setTitle_("")
+                except Exception:
+                    watcher.log.exception("Using SR text because icon setup failed")
             button.setToolTip_("Screenshot Renamer")
             self.status.setMenu_(self.menu())
-        policy = (A.NSApplicationActivationPolicyAccessory if mode == "menubar"
-                  else A.NSApplicationActivationPolicyRegular)
-        A.NSApplication.sharedApplication().setActivationPolicy_(policy)
+            self.status.setVisible_(True)
+            watcher.log.info("Menu bar item created: visible=%s image=%s",
+                             self.status.isVisible(), button.image() is not None)
         self.presence = mode
 
     @objc.IBAction
     def refresh_(self, timer):
         config = watcher.load_settings()
-        self.display(config.pop("presence", "both"))
+        mode = config.pop("presence", "both")
+        try:
+            self.display(mode)
+        except Exception:
+            watcher.log.exception("Menu bar setup failed for %s", mode)
+            self.presence = mode
         if config == self.current:
             return
         directory = config["watch_dir"]
