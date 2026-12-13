@@ -1,6 +1,6 @@
 """Screenshot Renamer's Cocoa application and live folder watcher."""
 import fcntl
-import subprocess
+import settings_app as prefs
 import sys
 from pathlib import Path
 
@@ -9,6 +9,7 @@ import objc
 from watchdog.observers.fsevents import FSEventsObserver
 import rename_screenshot as watcher
 
+MODES = ("dock", "menubar", "both")
 ROOT = Path(__file__).resolve().parent
 
 
@@ -57,7 +58,7 @@ class Controller(A.NSObject):
             bar.removeStatusItem_(self.status)
             self.status = None
         if mode != "dock":
-            self.status = bar.statusItemWithLength_(A.NSVariableStatusItemLength)
+            self.status = bar.statusItemWithLength_(24.0)
             button = self.status.button()
             button.setTitle_("SR")
             if self.logo:
@@ -65,16 +66,31 @@ class Controller(A.NSObject):
                     icon = self.logo.copy()
                     icon.setSize_((18, 18))
                     button.setImageScaling_(A.NSImageScaleProportionallyUpOrDown)
+                    button.setImagePosition_(A.NSImageOnly)
                     button.setImage_(icon)
                     button.setTitle_("")
                 except Exception:
+                    button.setImagePosition_(A.NSNoImage)
                     watcher.log.exception("Using SR text because icon setup failed")
             button.setToolTip_("Screenshot Renamer")
             self.status.setMenu_(self.menu())
             self.status.setVisible_(True)
             watcher.log.info("Menu bar item created: visible=%s image=%s",
                              self.status.isVisible(), button.image() is not None)
+            self.performSelector_withObject_afterDelay_("checkStatus:", None, 1.5)
         self.presence = mode
+
+    @objc.IBAction
+    def checkStatus_(self, sender):
+        if self.status is None:
+            return
+        win = self.status.button().window()
+        if win is None:
+            watcher.log.warning("Menu item has no window")
+            return
+        watcher.log.info("Menu item width=%.1f onScreen=%s unobscured=%s",
+                         win.frame().size.width, win.screen() is not None,
+                         bool(win.occlusionState() & A.NSWindowOcclusionStateVisible))
 
     @objc.IBAction
     def refresh_(self, timer):
@@ -108,12 +124,125 @@ class Controller(A.NSObject):
 
     @objc.IBAction
     def settings_(self, sender):
-        if self.editor is None or self.editor.poll() is not None:
-            self.editor = subprocess.Popen([sys.executable, str(ROOT / "settings_app.py")])
-        else:
-            app = A.NSRunningApplication.runningApplicationWithProcessIdentifier_(self.editor.pid)
-            if app:
-                app.activateWithOptions_(A.NSApplicationActivateIgnoringOtherApps)
+        if self.editor is None or not self.editor.isVisible():
+            self.buildEditor()
+        A.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        self.editor.makeKeyAndOrderFront_(None)
+
+    @objc.python_method
+    def buildEditor(self):
+        cfg = prefs.load_settings()
+        win = A.NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            ((0, 0), (510, 385)), A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable,
+            A.NSBackingStoreBuffered, False)
+        win.setReleasedWhenClosed_(False)
+        win.setTitle_("Screenshot Renamer Settings")
+        win.center()
+        self.editor = win
+
+        def add(view, x, y, w, h=26):
+            view.setFrame_(((x, y), (w, h)))
+            win.contentView().addSubview_(view)
+            return view
+
+        def label(text, y):
+            return add(A.NSTextField.labelWithString_(text), 22, y, 160, 20)
+
+        def button(title, action, x, y):
+            return add(A.NSButton.buttonWithTitle_target_action_(title, self, action),
+                       x, y, 100, 32)
+
+        def choice(items, selected, y):
+            pop = add(A.NSPopUpButton.alloc().initWithFrame_pullsDown_(
+                ((0, 0), (200, 26)), False), 187, y, 215)
+            pop.addItemsWithTitles_(items)
+            pop.selectItemAtIndex_(selected)
+            return pop
+
+        def check(title, enabled, y):
+            control = add(A.NSButton.checkboxWithTitle_target_action_(
+                title, None, None), 22, y, 465)
+            control.setState_(int(enabled))
+            return control
+
+        label("Watch folder", 340)
+        self.path = add(A.NSTextField.textFieldWithString_(cfg["watch_dir"]), 145, 338, 240)
+        self.path.setEditable_(False)
+        self.path.setToolTip_(cfg["watch_dir"])
+        button("Choose…", "chooseFolder:", 388, 335)
+        label("Dialog mode", 300)
+        self.mode = choice(["Wait for input", "Auto-accept"], int(cfg["dialog_mode"] == "auto"), 298)
+        label("Timeout (seconds)", 264)
+        self.timeout = add(A.NSTextField.textFieldWithString_(str(cfg["dialog_timeout"])), 190, 262, 70)
+        self.stamp = check("Append timestamp to filename", cfg["append_timestamp"], 223)
+        self.gif = check("Convert screen recordings to GIF", cfg["convert_to_gif"], 193)
+        self.delete = check("Delete original video after successful conversion", cfg["delete_original"], 163)
+        self.gif.setTarget_(self)
+        self.gif.setAction_("toggleGIF:")
+        self.toggleGIF_(None)
+        self.login = check("Start at login", prefs.INSTALLED and prefs.PLIST_PATH.exists(), 133)
+        self.login.setEnabled_(prefs.INSTALLED)
+        label("Show app in", 94)
+        self.location = choice(["Dock", "Menu Bar", "Both"],
+                               MODES.index(cfg["presence"]), 92)
+        button("Cancel", "cancelPrefs:", 280, 20).setKeyEquivalent_("\x1b")
+        button("Save", "savePrefs:", 388, 20).setKeyEquivalent_("\r")
+
+    @objc.IBAction
+    def toggleGIF_(self, sender):
+        self.delete.setEnabled_(bool(self.gif.state()))
+
+    @objc.IBAction
+    def chooseFolder_(self, sender):
+        panel = A.NSOpenPanel.openPanel()
+        panel.setCanChooseFiles_(False)
+        panel.setCanChooseDirectories_(True)
+        panel.setAllowsMultipleSelection_(False)
+        if panel.runModal() == A.NSModalResponseOK:
+            path = panel.URL().path()
+            self.path.setStringValue_(path)
+            self.path.setToolTip_(path)
+
+    @objc.IBAction
+    def cancelPrefs_(self, sender):
+        self.editor.close()
+
+    @objc.python_method
+    def alert(self, message, confirm=False):
+        alert = A.NSAlert.alloc().init()
+        alert.setMessageText_(message)
+        alert.addButtonWithTitle_("Cancel" if confirm else "OK")
+        if confirm:
+            alert.addButtonWithTitle_("Delete after conversion")
+        return alert.runModal() == A.NSAlertSecondButtonReturn
+
+    @objc.IBAction
+    def savePrefs_(self, sender):
+        folder = str(self.path.stringValue())
+        if not Path(folder).is_dir():
+            self.alert("Choose an existing watch folder.")
+            return
+        try:
+            timeout = int(self.timeout.stringValue())
+            if not 1 <= timeout <= 120:
+                raise ValueError
+        except ValueError:
+            self.alert("Enter a timeout from 1 to 120 seconds.")
+            return
+        convert = bool(self.gif.state())
+        delete = convert and bool(self.delete.state())
+        if delete and not self.alert("Permanently delete original videos and their audio after successful GIF conversion?", True):
+            return
+        try:
+            prefs.save_settings("auto" if self.mode.indexOfSelectedItem() else "block",
+                                timeout, folder, convert, delete,
+                                MODES[self.location.indexOfSelectedItem()], bool(self.stamp.state()))
+            prefs.set_login(bool(self.login.state()))
+        except OSError as exc:
+            self.alert(str(exc))
+            return
+        self.editor.close()
+        self.refresh_(None)
 
     @objc.IBAction
     def folder_(self, sender):

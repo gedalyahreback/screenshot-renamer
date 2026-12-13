@@ -4,7 +4,7 @@ Name new screenshots and screen recordings in a Finder dialog. The watcher works
 
 ## Install or update on macOS
 
-Quit any running copy first. From the project folder run `bash install.sh`. Requires Python 3 with Tk and a local folder supporting hard links. For Homebrew Python 3.13, install missing Tk with `brew install python-tk@3.13`.
+Quit any running copy first. From the project folder run `bash install.sh`. Requires Python 3 with venv and a local folder supporting hard links. Settings runs in the main app using AppKit.
 
 The installer opens **~/Applications/Screenshot Renamer.app** and Settings. You can close Terminal. Click the SR menu bar icon or the Dock icon for Settings. Quit from the SR menu. Start at Login opens the app at the next login and can be disabled in Settings.
 

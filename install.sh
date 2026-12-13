@@ -9,16 +9,16 @@ python=""
 for candidate in "$PWD/.venv/bin/python3" "$dest/.venv/bin/python3" \
     python3.13 /usr/local/opt/python@3.13/bin/python3.13 \
     /opt/homebrew/opt/python@3.13/bin/python3.13 python3; do
-    if version=$("$candidate" -c 'import tkinter, sys, venv; print("%d.%d" % sys.version_info[:2])' 2>/dev/null); then
+    if version=$("$candidate" -c 'import sys, venv; print("%d.%d" % sys.version_info[:2])' 2>/dev/null); then
         python="$candidate"
         break
     fi
 done
 if [[ -z "$python" ]]; then
-    echo "No Python with Tk found. With Homebrew run: brew install python-tk@3.13 && bash install.sh" >&2
+    echo "Python 3 with venv is required." >&2
     exit 1
 fi
-echo "Using Python $version with Tk ($python)"
+echo "Using Python $version ($python)"
 envdir="$dest/.venv-$version"
 if [[ -e "$app" && ! -f "$app/Contents/MacOS/sr-launch" ]]; then
     echo "Another app exists at $app. Move it aside before installing."
@@ -27,7 +27,7 @@ fi
 mkdir -p "$dest/assets" "$app/Contents/MacOS" "$app/Contents/Resources"
 "$python" -m venv "$envdir"
 "$envdir/bin/python3" -m pip install -q -r requirements.txt
-"$envdir/bin/python3" -c 'import AppKit, watchdog, tkinter'
+"$envdir/bin/python3" -c 'import AppKit, watchdog'
 if [[ -f "$agent" ]]; then
     launchctl unload "$agent" 2>/dev/null || true
 fi
