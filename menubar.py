@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parent
 
 class Controller(A.NSObject):
     def applicationDidFinishLaunching_(self, notification):
+        self.fromStatus = False
         self.editor = None
         self.observer = None
         self.current = None
@@ -34,10 +35,10 @@ class Controller(A.NSObject):
             self.settings_(None)
 
     @objc.python_method
-    def menu(self):
+    def menu(self, status=False):
         menu = A.NSMenu.alloc().initWithTitle_("Screenshot Renamer")
         for title, action, key in [
-            ("Settings…", "settings:", ","),
+            ("Settings…", "statusSettings:" if status else "settings:", "" if status else ","),
             ("Show Watch Folder", "folder:", "f"),
             ("Quit Screenshot Renamer", "terminate:", "q"),
         ]:
@@ -51,13 +52,18 @@ class Controller(A.NSObject):
             return
         policy = (A.NSApplicationActivationPolicyAccessory if mode == "menubar"
                   else A.NSApplicationActivationPolicyRegular)
-        A.NSApplication.sharedApplication().setActivationPolicy_(policy)
+        app = A.NSApplication.sharedApplication()
+        if app.activationPolicy() != policy and not app.setActivationPolicy_(policy):
+            watcher.log.warning("Could not switch activation policy for %s", mode)
+        if mode != "menubar":
+            self.restoreIcon_(None)
+            self.performSelector_withObject_afterDelay_("restoreIcon:", None, 0.75)
         watcher.log.info("Display mode: %s", mode)
         bar = A.NSStatusBar.systemStatusBar()
-        if self.status is not None:
+        if self.status is not None and mode == "dock":
             bar.removeStatusItem_(self.status)
             self.status = None
-        if mode != "dock":
+        if mode != "dock" and self.status is None:
             self.status = bar.statusItemWithLength_(24.0)
             button = self.status.button()
             button.setTitle_("SR")
@@ -73,12 +79,23 @@ class Controller(A.NSObject):
                     button.setImagePosition_(A.NSNoImage)
                     watcher.log.exception("Using SR text because icon setup failed")
             button.setToolTip_("Screenshot Renamer")
-            self.status.setMenu_(self.menu())
+            self.status.setMenu_(self.menu(status=True))
             self.status.setVisible_(True)
             watcher.log.info("Menu bar item created: visible=%s image=%s",
                              self.status.isVisible(), button.image() is not None)
             self.performSelector_withObject_afterDelay_("checkStatus:", None, 1.5)
         self.presence = mode
+
+    @objc.IBAction
+    def restoreIcon_(self, sender):
+        app = A.NSApplication.sharedApplication()
+        if app.activationPolicy() != A.NSApplicationActivationPolicyRegular:
+            return
+        if self.logo is None or not self.logo.isValid():
+            watcher.log.error("Invalid Dock logo in %s", ROOT / "assets")
+            return
+        app.setApplicationIconImage_(self.logo)
+        watcher.log.info("Applied SR Dock image after activation")
 
     @objc.IBAction
     def checkStatus_(self, sender):
@@ -124,6 +141,16 @@ class Controller(A.NSObject):
 
     @objc.IBAction
     def settings_(self, sender):
+        self.fromStatus = False
+        self.showEditor()
+
+    @objc.IBAction
+    def statusSettings_(self, sender):
+        self.fromStatus = True
+        self.showEditor()
+
+    @objc.python_method
+    def showEditor(self):
         if self.editor is None or not self.editor.isVisible():
             self.buildEditor()
         A.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
@@ -218,6 +245,11 @@ class Controller(A.NSObject):
 
     @objc.IBAction
     def savePrefs_(self, sender):
+        if (MODES[self.location.indexOfSelectedItem()] == "menubar"
+                and self.presence != "menubar" and not self.fromStatus):
+            self.alert("Keep Both selected until you can see the SR menu bar icon. "
+                       "To hide the Dock icon, open Settings from that menu bar icon.")
+            return
         folder = str(self.path.stringValue())
         if not Path(folder).is_dir():
             self.alert("Choose an existing watch folder.")
