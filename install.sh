@@ -5,18 +5,29 @@ cd "$(dirname "$0")"
 dest="$HOME/.screenshot-renamer"
 app="$HOME/Applications/Screenshot Renamer.app"
 agent="$HOME/Library/LaunchAgents/com.user.screenshot-renamer.plist"
-python3 -c 'import tkinter' || {
-    echo "Install the Tk package matching your Python version first."
+python=""
+for candidate in "$PWD/.venv/bin/python3" "$dest/.venv/bin/python3" \
+    python3.13 /usr/local/opt/python@3.13/bin/python3.13 \
+    /opt/homebrew/opt/python@3.13/bin/python3.13 python3; do
+    if version=$("$candidate" -c 'import tkinter, sys, venv; print("%d.%d" % sys.version_info[:2])' 2>/dev/null); then
+        python="$candidate"
+        break
+    fi
+done
+if [[ -z "$python" ]]; then
+    echo "No Python with Tk found. With Homebrew run: brew install python-tk@3.13 && bash install.sh" >&2
     exit 1
-}
+fi
+echo "Using Python $version with Tk ($python)"
+envdir="$dest/.venv-$version"
 if [[ -e "$app" && ! -f "$app/Contents/MacOS/sr-launch" ]]; then
     echo "Another app exists at $app. Move it aside before installing."
     exit 1
 fi
 mkdir -p "$dest/assets" "$app/Contents/MacOS" "$app/Contents/Resources"
-python3 -m venv "$dest/.venv"
-"$dest/.venv/bin/python3" -m pip install -q -r requirements.txt
-"$dest/.venv/bin/python3" -c 'import AppKit, watchdog, tkinter'
+"$python" -m venv "$envdir"
+"$envdir/bin/python3" -m pip install -q -r requirements.txt
+"$envdir/bin/python3" -c 'import AppKit, watchdog, tkinter'
 if [[ -f "$agent" ]]; then
     launchctl unload "$agent" 2>/dev/null || true
 fi
@@ -34,7 +45,7 @@ if [[ -f "$agent" || ! -f "$dest/.gui-installed" ]]; then
     cp com.user.screenshot-renamer.plist "$agent"
 fi
 if [[ ! -f "$dest/.gui-installed" ]]; then
-    "$dest/.venv/bin/python3" - "$dest/settings.json" <<'PYTHON'
+    "$envdir/bin/python3" - "$dest/settings.json" <<'PYTHON'
 import json, pathlib, sys, tempfile
 path = pathlib.Path(sys.argv[1])
 data = json.loads(path.read_text())
@@ -48,8 +59,9 @@ touch "$dest/.gui-installed"
 cat > "$app/Contents/MacOS/sr-launch" <<'SCRIPT'
 #!/bin/bash
 cd "$HOME/.screenshot-renamer" || exit 1
-exec "$PWD/.venv/bin/python3" menubar.py "$@" >>app.log 2>&1
+exec "$PWD/.venv-VERSION/bin/python3" menubar.py "$@" >>app.log 2>&1
 SCRIPT
+sed -i '' "s/venv-VERSION/venv-$version/" "$app/Contents/MacOS/sr-launch"
 chmod 755 "$app/Contents/MacOS/sr-launch"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
