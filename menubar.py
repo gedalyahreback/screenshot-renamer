@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import AppKit as A
+from Foundation import NSBundle
 import objc
 from watchdog.observers.fsevents import FSEventsObserver
 import rename_screenshot as watcher
@@ -16,6 +17,8 @@ ROOT = Path(__file__).resolve().parent
 class Controller(A.NSObject):
     def applicationDidFinishLaunching_(self, notification):
         self.fromStatus = False
+        watcher.log.info("Running bundle=%s", NSBundle.mainBundle().bundleIdentifier())
+        self.textIcon = False
         self.editor = None
         self.observer = None
         self.current = None
@@ -67,7 +70,7 @@ class Controller(A.NSObject):
             self.status = bar.statusItemWithLength_(24.0)
             button = self.status.button()
             button.setTitle_("SR")
-            if self.logo:
+            if self.logo and not self.textIcon:
                 try:
                     icon = self.logo.copy()
                     icon.setSize_((18, 18))
@@ -105,6 +108,7 @@ class Controller(A.NSObject):
         if win is None:
             watcher.log.warning("Menu item has no window")
             return
+        watcher.log.info("Status frame=%s", win.frame())
         watcher.log.info("Menu item width=%.1f onScreen=%s unobscured=%s",
                          win.frame().size.width, win.screen() is not None,
                          bool(win.occlusionState() & A.NSWindowOcclusionStateVisible))
@@ -284,7 +288,31 @@ class Controller(A.NSObject):
             self.settings_(None)
 
     def applicationDockMenu_(self, app):
-        return self.menu()
+        menu = self.menu()
+        title = "Use Menu Bar Logo" if self.textIcon else "Test SR Text in Menu Bar"
+        item = menu.insertItemWithTitle_action_keyEquivalent_atIndex_(title, "switchIcon:", "", 1)
+        item.setTarget_(self)
+        return menu
+
+    @objc.IBAction
+    def switchIcon_(self, sender):
+        if self.status is None:
+            self.alert("Select Both in Settings first.")
+            return
+        self.textIcon = not self.textIcon
+        button = self.status.button()
+        if self.textIcon or not self.logo:
+            button.setImage_(None)
+            button.setImagePosition_(A.NSNoImage)
+            button.setTitle_("SR")
+        else:
+            icon = self.logo.copy()
+            icon.setSize_((18, 18))
+            button.setImage_(icon)
+            button.setImagePosition_(A.NSImageOnly)
+            button.setTitle_("")
+        watcher.log.info("Menu bar text test=%s", self.textIcon)
+        self.performSelector_withObject_afterDelay_("checkStatus:", None, 1.5)
 
     def applicationShouldHandleReopen_hasVisibleWindows_(self, app, visible):
         self.settings_(None)

@@ -28,6 +28,26 @@ mkdir -p "$dest/assets" "$app/Contents/MacOS" "$app/Contents/Resources"
 "$python" -m venv "$envdir"
 "$envdir/bin/python3" -m pip install -q -r requirements.txt
 "$envdir/bin/python3" -c 'import AppKit, watchdog'
+# Link against the selected interpreter, including Homebrew framework builds.
+libpython=$("$envdir/bin/python3" - <<'PY'
+from pathlib import Path
+import sys, sysconfig
+prefix = Path(sys.base_prefix)
+name = sysconfig.get_config_var("LDLIBRARY") or ""
+for p in (prefix / "Python", prefix / "lib" / name,
+          Path(sysconfig.get_config_var("LIBDIR") or prefix) / name):
+    if p.is_file() and not p.name.endswith(".a"):
+        print(p)
+        break
+else:
+    sys.exit("Python shared library missing. Existing app left in place.")
+PY
+)
+icons="$(mktemp -d)"
+trap 'rm -rf "$icons"' EXIT
+headers=$("$envdir/bin/python3" -c 'import sysconfig; print(sysconfig.get_path("include"))')
+xcrun clang -Wall -I"$headers" "-DSR_VERSION=\"$version\"" sr-launch.c "$libpython" \
+    -Wl,-rpath,"$(dirname "$libpython")" -o "$icons/sr-launch"
 if [[ -f "$agent" ]]; then
     launchctl unload "$agent" 2>/dev/null || true
 fi
@@ -56,12 +76,7 @@ pathlib.Path(f.name).replace(path)
 PYTHON
 fi
 touch "$dest/.gui-installed"
-cat > "$app/Contents/MacOS/sr-launch" <<'SCRIPT'
-#!/bin/bash
-cd "$HOME/.screenshot-renamer" || exit 1
-exec "$PWD/.venv-VERSION/bin/python3" menubar.py "$@" >>app.log 2>&1
-SCRIPT
-sed -i '' "s/venv-VERSION/venv-$version/" "$app/Contents/MacOS/sr-launch"
+cp "$icons/sr-launch" "$app/Contents/MacOS/sr-launch"
 chmod 755 "$app/Contents/MacOS/sr-launch"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -73,8 +88,6 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>AppIcon.icns</string>
 </dict></plist>
 PLIST
-icons="$(mktemp -d)"
-trap 'rm -rf "$icons"' EXIT
 mkdir "$icons/AppIcon.iconset"
 for size in 16 32 128 256 512; do
     for scale in 1 2; do
@@ -85,6 +98,8 @@ for size in 16 32 128 256 512; do
     done
 done
 iconutil -c icns "$icons/AppIcon.iconset" -o "$app/Contents/Resources/AppIcon.icns"
+codesign --force --sign - "$app"
+codesign --verify "$app"
 touch "$app"
 open "$app" --args --settings
 echo "Installed $app. Choose Both in Settings for Dock and menu bar access."
