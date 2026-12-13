@@ -6,15 +6,11 @@
     <key>Label</key>
     <string>com.user.screenshot-renamer</string>
 
-    <!-- Load the API key from the secure env file, then run the script -->
     <key>ProgramArguments</key>
     <array>
         <string>/bin/sh</string>
         <string>-c</string>
         <string>
-            set -a
-            . "$HOME/.screenshot-renamer-env"
-            set +a
             exec "$HOME/.screenshot-renamer/.venv/bin/python3" "$HOME/.screenshot-renamer/rename_screenshot.py"
         </string>
     </array>

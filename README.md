@@ -1,54 +1,27 @@
 ![Screenshot Renamer](assets/logo.png)
 
-Watches `~/Screenshots` for new screenshots and renames them automatically using GPT-4o vision.
+Name new screenshots and screen recordings in a Finder dialog. The watcher works locally without an API key. It recognizes English macOS Screenshot and Screen Recording names beginning with a YYYY-MM-DD date (PNG, JPG, JPEG, MOV and MP4).
 
-## How it works
+## Install or update on macOS
 
-When a new PNG appears in the configured watch directory, the watcher sends the image to GPT-4o and receives a concise, descriptive filename in the format `{main-idea}-{descriptor}-{YYYYMMDD}-{HHMMSS}.png`. The original file is replaced with the renamed version. A native macOS dialog optionally prompts for confirmation or allows a custom name before renaming.
+Download the latest main branch, extract it, open Terminal in that folder and run `bash install.sh`. Requires Python 3 and a watch folder that already exists (by default `~/Screenshots`). The installer registers a login agent and preserves existing settings. Use a local filesystem supporting hard links.
 
-## Installation
+**Upgrading from an older version?** Keep GIF conversion off until you update. Check `~/.screenshot-renamer/settings.json` before restarting. Older settings may still have `delete_original` set to true. Set it to false to keep recordings.
 
-### Via Homebrew
+## Settings
 
-This is the recommended installation method. The tap and formula are maintained in [gedalyahreback/homebrew-tools](https://github.com/gedalyahreback/homebrew-tools).
+Restart the watcher after editing settings. See [the template](settings.json.example).
 
-```bash
-brew tap gedalyahreback/tools
-brew install screenshot-renamer
-```
+- `watch_dir` selects the folder.
+- `dialog_mode` can be `block` (wait for input) or `auto` (accept the default after `dialog_timeout` seconds). Cancel leaves the file alone.
+- `append_timestamp` adds the date and time to your chosen name.
+- `convert_to_gif` optionally converts MOV and MP4 recordings with FFmpeg (`brew install ffmpeg`). GIFs are 800 pixels wide at 15 fps and have no audio. Existing filenames get a numbered alternative.
+- `delete_original` permanently removes the renamed video after successful GIF conversion and decoding. Leave this off to retain full quality and audio.
 
-Follow the post-install caveats printed by Homebrew to store your API key and load the background agent.
+Run `python3 -m unittest test_safety` with watchdog and FFmpeg installed to check file handling.
 
-### Manual
-
-Clone or download this repository, then run the installer script.
-
-```bash
-bash install.sh
-```
-
-The installer copies all project files to `~/.screenshot-renamer`, creates a Python virtualenv, installs dependencies, and registers the LaunchAgent so the watcher starts at login.
-
-## Configuration
-
-Configuration lives in `~/.screenshot-renamer/settings.json`. See `settings.json.example` for the full template. The `dialog_mode` field controls how the rename prompt behaves: `\"block\"` waits for user input, while `\"timeout\"` accepts the GPT suggestion automatically after `dialog_timeout` seconds. The `watch_dir` field sets the directory to monitor (default `~/Screenshots`). Setting `convert_to_gif` to `true` converts the screenshot to an animated GIF before renaming. Setting `delete_original` to `false` keeps the original file alongside the renamed copy. Setting `append_timestamp` to `false` omits the `-YYYYMMDD-HHMMSS` suffix so the file is saved using only the chosen name.
-
-## API Key
-
-The watcher reads your OpenAI API key from `~/.screenshot-renamer-env` at startup. Create this file with the following commands.
-
-```bash
-echo 'OPENAI_API_KEY=sk-...' > ~/.screenshot-renamer-env
-chmod 600 ~/.screenshot-renamer-env
-```
-
-Never commit or share this file. It is excluded from version control by `.gitignore`.
-
-## Uninstall
+## Stop the watcher
 
 ```bash
 launchctl unload ~/Library/LaunchAgents/com.user.screenshot-renamer.plist
-rm ~/Library/LaunchAgents/com.user.screenshot-renamer.plist
-rm -rf ~/.screenshot-renamer
-rm ~/.screenshot-renamer-env
 ```

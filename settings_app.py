@@ -28,7 +28,7 @@ def load_settings() -> dict:
         "dialog_timeout": 15,
         "watch_dir": str(Path.home() / "Screenshots"),
         "convert_to_gif": False,
-        "delete_original": True,
+        "delete_original": False,
         "presence": "dock",
         "append_timestamp": True,
     }
@@ -43,7 +43,7 @@ def load_settings() -> dict:
             "dialog_timeout": int(data.get("dialog_timeout", defaults["dialog_timeout"])),
             "watch_dir": str(Path(data.get("watch_dir", defaults["watch_dir"])).expanduser()),
             "convert_to_gif": bool(data.get("convert_to_gif", False)),
-            "delete_original": bool(data.get("delete_original", True)),
+            "delete_original": data.get("delete_original") is True,
             "presence": presence,
             "append_timestamp": bool(data.get("append_timestamp", True)),
         }
@@ -56,7 +56,7 @@ def save_settings(
     dialog_timeout: int,
     watch_dir: str,
     convert_to_gif: bool = False,
-    delete_original: bool = True,
+    delete_original: bool = False,
     presence: str = "dock",
     append_timestamp: bool = True,
 ) -> None:
