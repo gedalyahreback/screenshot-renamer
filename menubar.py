@@ -34,7 +34,7 @@ class Controller(A.NSObject):
         self.refresh_(None)
         self.timer = A.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             1.0, self, "refresh:", None, True)
-        if "--settings" in sys.argv or not self.observer:
+        if "--settings" in sys.argv or not self.observer or not prefs.SETTINGS_FILE.exists():
             self.settings_(None)
 
     @objc.python_method
@@ -326,7 +326,28 @@ class Controller(A.NSObject):
 
 
 if __name__ == "__main__":
-    lock = (ROOT / ".app.lock").open("a+")
+    if "--bundle-test" in sys.argv and prefs.FROZEN:
+        import subprocess
+        import tempfile
+        binary = str(Path(sys._MEIPASS) / "tools" / "ffmpeg")
+        if NSBundle.mainBundle().bundleIdentifier() != "com.technoscribe.screenshot-renamer":
+            raise RuntimeError("Wrong application identity")
+        if not (ROOT / "assets/logo.png").is_file():
+            raise RuntimeError("Missing icon")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "demo.mov"
+            subprocess.run([binary, "-v", "error", "-f", "lavfi", "-i",
+                            "color=blue:size=160x120:duration=1", "-c:v", "mpeg4", str(src)], check=True)
+            watcher.convert_to_gif(src)
+            if not src.exists() or not src.with_suffix(".gif").read_bytes().startswith(b"GIF"):
+                raise RuntimeError("Bundled conversion failed")
+            obs = FSEventsObserver()
+            obs.schedule(watcher.ScreenshotHandler("block", 15), tmp, recursive=False)
+            obs.start()
+            obs.stop()
+            obs.join()
+        sys.exit(0)
+    lock = (prefs.ROOT / ".app.lock").open("a+")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:

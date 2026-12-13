@@ -24,8 +24,8 @@ from watchdog.events import FileSystemEventHandler
 # ---------------------------------------------------------------------------
 # Configuration
 # ---------------------------------------------------------------------------
-LOG_FILE = Path(__file__).parent / "renamer.log"
-SETTINGS_FILE = Path(__file__).parent / "settings.json"
+from settings_app import ROOT, SETTINGS_FILE
+LOG_FILE = ROOT / "renamer.log"
 
 # Matches macOS default screenshot and screen recording filenames
 SCREENSHOT_PATTERN = re.compile(
@@ -153,7 +153,7 @@ def prompt_for_name(
     script = "\n".join(lines)
 
     proc = subprocess.run(
-        ["osascript", "-e", script],
+        ["/usr/bin/osascript", "-e", script],
         capture_output=True,
         text=True,
     )
@@ -242,7 +242,11 @@ def publish(source: Path, destination: Path) -> Path:
 
 
 def convert_to_gif(src: Path, delete_original: bool = False) -> None:
-    ffmpeg = shutil.which("ffmpeg", path="/opt/homebrew/bin:/usr/local/bin:/usr/bin")
+    if getattr(sys, "frozen", False):
+        binary = Path(sys._MEIPASS) / "tools" / "ffmpeg"
+        ffmpeg = str(binary) if binary.is_file() and os.access(binary, os.X_OK) else None
+    else:
+        ffmpeg = shutil.which("ffmpeg", path="/opt/homebrew/bin:/usr/local/bin:/usr/bin")
     if not ffmpeg or src.is_symlink() or src.suffix.lower() not in (".mov", ".mp4"):
         log.warning("Missing ffmpeg or unsupported recording")
         return

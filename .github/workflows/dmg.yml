@@ -1,0 +1,30 @@
+name: Build macOS DMGs
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['packaging/**', '.github/workflows/dmg.yml', '*.py', 'assets/logo.png']
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: bash packaging/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Screenshot-Renamer-${{ runner.arch }}
+          path: output/*
+          if-no-files-found: error
+          retention-days: 14

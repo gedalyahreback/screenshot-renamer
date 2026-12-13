@@ -1,19 +1,23 @@
 #!/usr/bin/env python3
 """
-settings_app.py — Tkinter settings window for screenshot-renamer.
+settings_app.py — Preferences and login item storage for screenshot-renamer.
 """
 
 import json
 import tempfile
-import shutil
+import plistlib
+import sys
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # Constants
 # ---------------------------------------------------------------------------
-SETTINGS_FILE = Path(__file__).parent / "settings.json"
+FROZEN = bool(getattr(sys, "frozen", False))
+ROOT = Path.home() / ".screenshot-renamer" if FROZEN else Path(__file__).resolve().parent
+if FROZEN:
+    ROOT.mkdir(mode=0o700, exist_ok=True)
+SETTINGS_FILE = ROOT / "settings.json"
 PLIST_PATH = Path.home() / "Library" / "LaunchAgents" / "com.user.screenshot-renamer.plist"
-ROOT = Path(__file__).resolve().parent
 INSTALLED = ROOT == (Path.home() / ".screenshot-renamer").resolve()
 # ---------------------------------------------------------------------------
 # Helpers
@@ -71,13 +75,24 @@ def save_settings(
     Path(tmp.name).replace(SETTINGS_FILE)
 
 
+def app_path():
+    if FROZEN:
+        return Path(sys.executable).resolve().parents[2]
+    return Path.home() / "Applications" / "Screenshot Renamer.app"
+
+
 def set_login(enabled):
-    if not INSTALLED or enabled == PLIST_PATH.exists():
+    if not INSTALLED:
         return
-    if enabled:
-        PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ROOT / PLIST_PATH.name, PLIST_PATH)
-    else:
-        PLIST_PATH.unlink()
-
-
+    if not enabled:
+        PLIST_PATH.unlink(missing_ok=True)
+        return
+    app = app_path()
+    if app.parent not in (Path("/Applications"), Path.home() / "Applications"):
+        raise OSError("Move Screenshot Renamer to Applications before enabling login.")
+    PLIST_PATH.parent.mkdir(parents=True, exist_ok=True)
+    data = {"Label": PLIST_PATH.stem, "RunAtLoad": True,
+            "ProgramArguments": ["/usr/bin/open", "-g", str(app)]}
+    with tempfile.NamedTemporaryFile(dir=PLIST_PATH.parent, delete=False) as tmp:
+        plistlib.dump(data, tmp)
+    Path(tmp.name).replace(PLIST_PATH)
