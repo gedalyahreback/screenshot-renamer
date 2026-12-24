@@ -26,7 +26,7 @@ Before replacing anything, the app checks the download's SHA-256 digest, bundle 
 
 Updating a source install replaces it with the standalone app. Versions before 0.2.0 have no updater and need one manual install.
 
-To publish a release, change `VERSION` in `version.py`, merge, then push a matching tag such as `v0.2.0`. The release workflow builds both DMGs and attaches them.
+To publish a release, change `VERSION` in `version.py`, merge, then publish a release on GitHub with a matching new tag such as `v0.2.0` (pushing the tag also works). The release workflow builds both DMGs and attaches them.
 
 ## Settings
 

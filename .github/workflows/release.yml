@@ -35,16 +35,20 @@ jobs:
           path: output
           merge-multiple: true
 
-      # gh keeps the release a draft until every file is uploaded, so the
-      # updater never sees a release without its downloads.
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           test -f output/Screenshot-Renamer-arm64.dmg
           test -f output/Screenshot-Renamer-x86_64.dmg
-          gh release create "$TAG" output/*.dmg output/*.sha256 \
-            --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
+          # Publishing on the GitHub website creates the release before this runs.
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$TAG" output/*.dmg output/*.sha256 \
+              --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$TAG" output/*.dmg output/*.sha256 \
+              --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
+          fi
 
       - name: Dispatch formula update to homebrew-tools
         env:
