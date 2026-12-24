@@ -35,7 +35,7 @@ PATH="$work/ff:$PATH" python - "$work/ff/ffmpeg" <<'PY'
 import sys, unittest
 from unittest.mock import patch
 import rename_screenshot
-tests=unittest.defaultTestLoader.loadTestsFromNames(["test_settings", "test_safety"])
+tests=unittest.defaultTestLoader.loadTestsFromNames(["test_settings", "test_safety", "test_watcher", "test_updater"])
 with patch.object(rename_screenshot.shutil, "which", return_value=sys.argv[1]):
     sys.exit(not unittest.TextTestRunner(verbosity=2).run(tests).wasSuccessful())
 PY
@@ -62,7 +62,8 @@ python -m PyInstaller --noconfirm --clean --onedir --windowed --name "$name" \
   --workpath "$work/build" --distpath "$work/dist" --specpath "$work" "$PWD/menubar.py"
 app="$work/disk/$name.app"
 ditto "$work/dist/$name.app" "$app"
-/usr/libexec/PlistBuddy -c 'Add :NSAppleEventsUsageDescription string Screenshot Renamer uses Finder to ask for a name for new captures.' "$app/Contents/Info.plist"
+version=$(python -c 'from version import VERSION; print(VERSION)')
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $version" "$app/Contents/Info.plist"
 codesign --force --sign - "$app"
 codesign --verify --strict --deep "$app"
 mkdir "$work/test-home"
@@ -72,4 +73,26 @@ ln -s /Applications "$work/disk/Applications"
 out="Screenshot-Renamer-$arch.dmg"
 hdiutil create -ov -format UDZO -volname "$name" -srcfolder "$work/disk" "output/$out"
 hdiutil verify "output/$out"
+# Update an installed copy from the finished DMG, exactly as the app does.
+mkdir "$work/installed"
+ditto "$app" "$work/installed/$name.app"
+touch "$work/installed/$name.app/old-copy"
+HOME="$work/test-home" python - "output/$out" "$work/installed/$name.app" "$version" <<'PY'
+import hashlib, shutil, subprocess, sys
+from pathlib import Path
+from unittest.mock import patch
+import updater
+dmg, target, version = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+release = updater.Release(version, "local", hashlib.sha256(dmg.read_bytes()).hexdigest())
+with patch.object(updater, "installed_app", return_value=target), \
+        patch.object(updater, "_curl", lambda url, *extra, timeout: shutil.copyfile(dmg, extra[-1])):
+    new = updater.download(release)
+gone = subprocess.Popen(["/usr/bin/true"]); gone.wait()
+subprocess.run(["/bin/sh", "-c", updater.SWAP.replace("/usr/bin/open -g", "echo would open"),
+                "update", str(gone.pid), str(target), str(new), str(new.parent)], check=True)
+assert not (target / "old-copy").exists(), "old app still installed"
+assert [p.name for p in target.parent.iterdir()] == [target.name], "leftover files"
+updater.verify(target, version)
+print("Update from DMG works")
+PY
 (cd output && shasum -a 256 "$out" > "$out.sha256")

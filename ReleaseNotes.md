@@ -1,5 +1,12 @@
 # Release Notes
 
+## v0.2.0
+
+- Fixed renaming stopping silently after saving a setting. The watcher also restarts by itself if it ever stops.
+- Fixed the name prompt expiring after two minutes. It no longer goes through Finder, so it needs no Automation permission.
+- Fixed one failed capture stopping all later ones. An open prompt no longer blocks Settings or Quit.
+- Added **Check for Updates…** and **Update automatically**.
+
 ## v0.1.1 — 2026-04-28
 
 Added an **Append timestamp to filename** toggle in the Settings window. When disabled, the `-YYYYMMDD-HHMMSS` suffix is omitted and the file is saved using only the chosen name. The setting is stored as `append_timestamp` in `settings.json` and defaults to `true`, preserving existing behavior.

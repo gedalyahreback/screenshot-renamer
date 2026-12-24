@@ -33,6 +33,7 @@ def load_settings() -> dict:
         "delete_original": False,
         "presence": "both",
         "append_timestamp": True,
+        "auto_update": True,
     }
     try:
         with open(SETTINGS_FILE, "r") as f:
@@ -48,6 +49,7 @@ def load_settings() -> dict:
             "delete_original": data.get("delete_original") is True,
             "presence": presence,
             "append_timestamp": bool(data.get("append_timestamp", True)),
+            "auto_update": bool(data.get("auto_update", True)),
         }
     except (FileNotFoundError, json.JSONDecodeError, ValueError):
         return defaults
@@ -61,6 +63,7 @@ def save_settings(
     delete_original: bool = False,
     presence: str = "both",
     append_timestamp: bool = True,
+    auto_update: bool = True,
 ) -> None:
     data = {
         "dialog_mode": dialog_mode,
@@ -70,6 +73,7 @@ def save_settings(
         "delete_original": delete_original,
         "presence": presence,
         "append_timestamp": append_timestamp,
+        "auto_update": auto_update,
     }
     with tempfile.NamedTemporaryFile("w", dir=SETTINGS_FILE.parent, delete=False) as tmp:
         json.dump(data, tmp, indent=2)

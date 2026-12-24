@@ -45,13 +45,14 @@ PY
 )
 icons="$(mktemp -d)"
 trap 'rm -rf "$icons"' EXIT
+release=$("$envdir/bin/python3" -c 'from version import VERSION; print(VERSION)')
 headers=$("$envdir/bin/python3" -c 'import sysconfig; print(sysconfig.get_path("include"))')
 xcrun clang -Wall -I"$headers" "-DSR_VERSION=\"$version\"" sr-launch.c "$libpython" \
     -Wl,-rpath,"$(dirname "$libpython")" -o "$icons/sr-launch"
 if [[ -f "$agent" ]]; then
     launchctl unload "$agent" 2>/dev/null || true
 fi
-cp rename_screenshot.py menubar.py settings_app.py com.user.screenshot-renamer.plist "$dest/"
+cp rename_screenshot.py menubar.py settings_app.py updater.py version.py com.user.screenshot-renamer.plist "$dest/"
 cp assets/logo.png "$dest/assets/"
 if [[ ! -f "$dest/settings.json" ]]; then
     if [[ -f settings.json ]]; then
@@ -78,10 +79,11 @@ fi
 touch "$dest/.gui-installed"
 cp "$icons/sr-launch" "$app/Contents/MacOS/sr-launch"
 chmod 755 "$app/Contents/MacOS/sr-launch"
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleIdentifier</key><string>com.technoscribe.screenshot-renamer</string>
+<key>CFBundleShortVersionString</key><string>$release</string>
 <key>CFBundleName</key><string>Screenshot Renamer</string>
 <key>CFBundleExecutable</key><string>sr-launch</string>
 <key>CFBundlePackageType</key><string>APPL</string>

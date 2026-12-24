@@ -27,7 +27,12 @@ class Settings(unittest.TestCase):
             self.assertEqual(ui.load_settings(), dict(
                 dialog_mode="auto", dialog_timeout=23, watch_dir="/tmp",
                 convert_to_gif=True, delete_original=True, presence=mode,
-                append_timestamp=False))
+                append_timestamp=False, auto_update=True))
+
+    def test_auto_update_can_be_turned_off(self):
+        self.assertTrue(ui.load_settings()["auto_update"])
+        ui.save_settings("block", 15, "/tmp", auto_update=False)
+        self.assertFalse(ui.load_settings()["auto_update"])
 
     def test_login_isolation(self):
         ui.PLIST_PATH.touch()

@@ -2,6 +2,8 @@
 import fcntl
 import settings_app as prefs
 import sys
+import threading
+import time
 from pathlib import Path
 
 import AppKit as A
@@ -9,6 +11,8 @@ from Foundation import NSBundle
 import objc
 from watchdog.observers.fsevents import FSEventsObserver
 import rename_screenshot as watcher
+import updater
+from version import VERSION
 
 MODES = ("dock", "menubar", "both")
 ROOT = Path(__file__).resolve().parent
@@ -20,8 +24,9 @@ class Controller(A.NSObject):
         watcher.log.info("Running bundle=%s", NSBundle.mainBundle().bundleIdentifier())
         self.textIcon = False
         self.editor = None
-        self.observer = None
-        self.current = None
+        self.folderWatcher = watcher.FolderWatcher(FSEventsObserver)
+        self.updating = False
+        self.staged = None
         self.status = None
         self.presence = None
         self.logo = A.NSImage.alloc().initWithContentsOfFile_(str(ROOT / "assets/logo.png"))
@@ -34,7 +39,7 @@ class Controller(A.NSObject):
         self.refresh_(None)
         self.timer = A.NSTimer.scheduledTimerWithTimeInterval_target_selector_userInfo_repeats_(
             1.0, self, "refresh:", None, True)
-        if "--settings" in sys.argv or not self.observer or not prefs.SETTINGS_FILE.exists():
+        if "--settings" in sys.argv or not self.folderWatcher.healthy or not prefs.SETTINGS_FILE.exists():
             self.settings_(None)
 
     @objc.python_method
@@ -43,6 +48,7 @@ class Controller(A.NSObject):
         for title, action, key in [
             ("Settings…", "statusSettings:" if status else "settings:", "" if status else ","),
             ("Show Watch Folder", "folder:", "f"),
+            ("Check for Updates…", "checkUpdates:", ""),
             ("Quit Screenshot Renamer", "terminate:", "q"),
         ]:
             item = menu.addItemWithTitle_action_keyEquivalent_(title, action, key)
@@ -122,26 +128,111 @@ class Controller(A.NSObject):
         except Exception:
             watcher.log.exception("Menu bar setup failed for %s", mode)
             self.presence = mode
-        if config == self.current:
+        self.folderWatcher.update(config)
+        self.autoUpdate()
+
+    @objc.python_method
+    def autoUpdate(self):
+        if self.staged:
+            # Never interrupt a name prompt, a conversion or open Settings.
+            if not self.folderWatcher.captures.busy and not (self.editor and self.editor.isVisible()):
+                self.installStaged()
             return
-        directory = config["watch_dir"]
-        if not directory.is_dir():
+        if self.updating or not prefs.INSTALLED or not prefs.load_settings()["auto_update"]:
             return
-        handler = watcher.ScreenshotHandler(**{k: v for k, v in config.items() if k != "watch_dir"})
-        new = FSEventsObserver()
+        if updater.check_due(time.time()):
+            self.startUpdate(self.findAndStage)
+
+    @objc.python_method
+    def startUpdate(self, work, *args):
+        self.updating = True
+        threading.Thread(target=work, args=args, name="update", daemon=True).start()
+
+    @objc.python_method
+    def finishUpdate(self, **result):
+        self.performSelectorOnMainThread_withObject_waitUntilDone_("updateFinished:", result, False)
+
+    @objc.python_method
+    def findAndStage(self):
+        """Background thread: automatic check and download, quiet on failure."""
+        staged = None
         try:
-            new.schedule(handler, str(directory), recursive=False)
-            new.start()
-        except OSError:
-            new.stop()
-            watcher.log.exception("Cannot watch %s", directory)
+            updater.save_state(checked=time.time())
+            release = updater.check()
+            # Try each version once by itself, so a failed swap can't loop.
+            if release and updater.load_state().get("attempted") != release.version:
+                watcher.log.info("Downloading version %s", release.version)
+                staged = str(updater.download(release))
+                updater.save_state(attempted=release.version)
+        except Exception:
+            watcher.log.exception("Automatic update failed")
+        self.finishUpdate(kind="staged", path=staged)
+
+    @objc.python_method
+    def findOnly(self):
+        """Background thread: the check behind the menu item."""
+        try:
+            release = updater.check()
+            self.finishUpdate(kind="found", release=list(release) if release else None)
+        except Exception as exc:
+            watcher.log.exception("Update check failed")
+            self.finishUpdate(kind="error", message=str(exc))
+
+    @objc.python_method
+    def stageRelease(self, release):
+        """Background thread: the download the user asked for."""
+        try:
+            self.finishUpdate(kind="staged", path=str(updater.download(release)))
+        except Exception as exc:
+            watcher.log.exception("Update failed")
+            self.finishUpdate(kind="error", message=str(exc))
+
+    @objc.IBAction
+    def updateFinished_(self, result):
+        self.updating = False
+        kind = result["kind"]
+        if kind == "staged":
+            self.staged = result["path"]
+        elif kind == "error":
+            self.notice("Couldn't update Screenshot Renamer", result["message"])
+        elif not result["release"]:
+            self.notice("Screenshot Renamer is up to date", f"You have version {VERSION}.")
+        else:
+            release = updater.Release(*result["release"])
+            if self.notice(f"Version {release.version} is available",
+                           f"You have version {VERSION}. The app downloads the update, "
+                           "then restarts when no name prompt is open.", "Update and Restart"):
+                self.startUpdate(self.stageRelease, release)
+
+    @objc.python_method
+    def installStaged(self):
+        path, self.staged = self.staged, None
+        try:
+            updater.install_after_exit(Path(path))
+        except Exception:
+            watcher.log.exception("Could not start the update")
             return
-        old, self.observer = self.observer, new
-        self.current = config
-        if old:
-            old.stop()
-            old.join()
-        watcher.log.info("Watching %s", directory)
+        watcher.log.info("Restarting to install an update")
+        A.NSApplication.sharedApplication().terminate_(None)
+
+    @objc.python_method
+    def notice(self, title, detail, action=None):
+        """Show a message. With an action, return whether the user chose it."""
+        A.NSApplication.sharedApplication().activateIgnoringOtherApps_(True)
+        alert = A.NSAlert.alloc().init()
+        alert.setMessageText_(title)
+        alert.setInformativeText_(detail)
+        alert.addButtonWithTitle_(action or "OK")
+        if action:
+            alert.addButtonWithTitle_("Later")
+        return alert.runModal() == A.NSAlertFirstButtonReturn
+
+    @objc.IBAction
+    def checkUpdates_(self, sender):
+        if self.updating or self.staged:
+            self.notice("An update check is already running", "It continues in the background.")
+        else:
+            self.startUpdate(self.findOnly)
 
     @objc.IBAction
     def settings_(self, sender):
@@ -167,7 +258,7 @@ class Controller(A.NSObject):
             ((0, 0), (510, 450)), A.NSWindowStyleMaskTitled | A.NSWindowStyleMaskClosable,
             A.NSBackingStoreBuffered, False)
         win.setReleasedWhenClosed_(False)
-        win.setTitle_("Screenshot Renamer Settings")
+        win.setTitle_(f"Screenshot Renamer {VERSION} Settings")
         win.center()
         self.editor = win
 
@@ -190,9 +281,9 @@ class Controller(A.NSObject):
             pop.selectItemAtIndex_(selected)
             return pop
 
-        def check(title, enabled, y):
+        def check(title, enabled, y, x=22, w=465):
             control = add(A.NSButton.checkboxWithTitle_target_action_(
-                title, None, None), 22, y, 465)
+                title, None, None), x, y, w)
             control.setState_(int(enabled))
             return control
 
@@ -219,8 +310,9 @@ class Controller(A.NSObject):
         self.gif.setTarget_(self)
         self.gif.setAction_("toggleGIF:")
         self.toggleGIF_(None)
-        self.login = check("Start at login", prefs.INSTALLED and prefs.PLIST_PATH.exists(), 133)
+        self.login = check("Start at login", prefs.INSTALLED and prefs.PLIST_PATH.exists(), 133, w=200)
         self.login.setEnabled_(prefs.INSTALLED)
+        self.auto = check("Update automatically", cfg["auto_update"], 133, x=240, w=247)
         label("Show app in", 94)
         self.location = choice(["Dock", "Menu Bar", "Both"],
                                MODES.index(cfg["presence"]), 92)
@@ -298,7 +390,8 @@ class Controller(A.NSObject):
         try:
             prefs.save_settings("auto" if self.mode.indexOfSelectedItem() else "block",
                                 timeout, folder, convert, delete,
-                                MODES[self.location.indexOfSelectedItem()], bool(self.stamp.state()))
+                                MODES[self.location.indexOfSelectedItem()], bool(self.stamp.state()),
+                                bool(self.auto.state()))
             prefs.set_login(bool(self.login.state()))
         except OSError as exc:
             self.alert(str(exc))
@@ -308,8 +401,8 @@ class Controller(A.NSObject):
 
     @objc.IBAction
     def folder_(self, sender):
-        if self.current:
-            A.NSWorkspace.sharedWorkspace().openFile_(str(self.current["watch_dir"]))
+        if self.folderWatcher.directory:
+            A.NSWorkspace.sharedWorkspace().openFile_(str(self.folderWatcher.directory))
         else:
             self.settings_(None)
 
@@ -346,9 +439,7 @@ class Controller(A.NSObject):
 
     def applicationWillTerminate_(self, notification):
         self.timer.invalidate()
-        if self.observer:
-            self.observer.stop()
-            self.observer.join()
+        self.folderWatcher.stop()
 
 
 if __name__ == "__main__":
@@ -368,7 +459,7 @@ if __name__ == "__main__":
             if not src.exists() or not src.with_suffix(".gif").read_bytes().startswith(b"GIF"):
                 raise RuntimeError("Bundled conversion failed")
             obs = FSEventsObserver()
-            obs.schedule(watcher.ScreenshotHandler("block", 15), tmp, recursive=False)
+            obs.schedule(watcher.ScreenshotHandler(print), tmp, recursive=False)
             obs.start()
             obs.stop()
             obs.join()

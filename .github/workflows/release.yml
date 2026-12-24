@@ -5,38 +5,62 @@ on:
     tags:
       - "v*.*.*"
 
-jobs:
-  release:
-    runs-on: macos-latest
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+permissions:
+  contents: read
 
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Tag must match version.py
+        run: test "$GITHUB_REF_NAME" = "v$(python3 -c 'from version import VERSION; print(VERSION)')"
+
+  build:
+    needs: check
+    uses: ./.github/workflows/dmg.yml
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: output
+          merge-multiple: true
+
+      # gh keeps the release a draft until every file is uploaded, so the
+      # updater never sees a release without its downloads.
       - name: Create GitHub Release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          TAG="${GITHUB_REF_NAME}"
-          gh release create "$TAG" 
-            --title "$TAG" 
-            --generate-notes
-
-      - name: Compute SHA256
-        id: sha
-        run: |
-          TAG="${GITHUB_REF_NAME}"
-          URL="https://github.com/gedalyahreback/screenshot-renamer/archive/refs/tags/${TAG}.tar.gz"
-          SHA=$(curl -sL "$URL" | shasum -a 256 | awk '{print $1}')
-          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
-          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          test -f output/Screenshot-Renamer-arm64.dmg
+          test -f output/Screenshot-Renamer-x86_64.dmg
+          gh release create "$TAG" output/*.dmg output/*.sha256 \
+            --repo "$GITHUB_REPOSITORY" --title "$TAG" --generate-notes
 
       - name: Dispatch formula update to homebrew-tools
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
         run: |
-          curl -X POST 
-            -H "Accept: application/vnd.github+json" 
-            -H "Authorization: Bearer $HOMEBREW_TAP_TOKEN" 
-            -H "X-GitHub-Api-Version: 2022-11-28" 
-            https://api.github.com/repos/gedalyahreback/homebrew-tools/dispatches 
-            --data "{"event_type":"update-formula","client_payload":{"tag":"${{ steps.sha.outputs.tag }}","sha256":"${{ steps.sha.outputs.sha256 }}"}}"
+          if [ -z "$HOMEBREW_TAP_TOKEN" ]; then
+            echo "::warning::HOMEBREW_TAP_TOKEN is not set, Homebrew was not updated"
+            exit 0
+          fi
+          curl -fsSL "https://github.com/$GITHUB_REPOSITORY/archive/refs/tags/$TAG.tar.gz" -o source.tar.gz
+          SHA=$(sha256sum source.tar.gz | cut -d' ' -f1)
+          jq -n --arg tag "$TAG" --arg sha "$SHA" \
+            '{event_type: "update-formula", client_payload: {tag: $tag, sha256: $sha}}' |
+          curl -fsS -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer $HOMEBREW_TAP_TOKEN" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/gedalyahreback/homebrew-tools/dispatches \
+            --data @-
